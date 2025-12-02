@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Solyn - AI Chat</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css"/>
+  <style>
+    body { background: #0d0d0d; }
+    .message { max-width: 800px; margin: 1rem auto; }
+    .user { background: #1d9bf0; color: white; border-radius: 18px 18px 4px 18px; align-self: flex-end; }
+    .ai   { background: #343541; color: #ececf1; border-radius: 18px 18px 18px 4px; }
+    .bubble { padding: 1rem 1.25rem; border-radius: inherit; }
+    .typing { display: flex; gap: 0.5rem; }
+    .typing span { width: 10px; height: 10px; background: #8b8b9b; border-radius: 50%; animation: typing 1.4s infinite; }
+    .typing span:nth-child(2) { animation-delay: 0.2s; }
+    .typing span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes typing { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col text-white">
+  <div class="flex-1 overflow-y-auto px-4" id="chat"></div>
+
+  <div class="border-t border-gray-800 bg-[#0d0d0d] p-4 sticky bottom-0">
+    <div class="max-w-4xl mx-auto flex gap-3">
+      <textarea 
+        id="input" 
+        rows="1" 
+        placeholder="Send a message..." 
+        class="flex-1 bg-[#343541] rounded-2xl px-4 py-3 outline-none resize-none focus:ring-2 focus:ring-blue-500 text-white placeholder-gray-400"
+        autofocus></textarea>
+      <button id="send" class="bg-[#1d9bf0] hover:bg-[#1a8cd8] rounded-full p-3 transition">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+        </svg>
+      </button>
+    </div>
+    <p class="text-center text-xs text-gray-500 mt-2">
+      Solyn AI • Best AI • Free tier available
+    </p>
+  </div>
+
+<script>
+// ================ CONFIGURATION ================
+// Put your xAI API key here (get it free at https://console.x.ai)
+const XAI_API_KEY = "xai-hpJ2w7QkbRtVjYiRAdz6QQZHYJDDcEOoN88RKYZhUJj7GUBtKLDiyNrRRHlBzYv0XwwrLkxE3ZlMwiQU";  
+
+// Or use OpenAI instead (just uncomment):
+// const OPENAI_API_KEY = "sk-...";
+// const USE_OPENAI = true;
+
+// ================================================
+
+const chat = document.getElementById('chat');
+const input = document.getElementById('input');
+const send = document.getElementById('send');
+
+function addMessage(content, role = 'ai') {
+  const div = document.createElement('div');
+  div.className = `message flex ${role === 'user' ? 'justify-end' : 'justify-start'}`;
+  div.innerHTML = `
+    <div class="bubble ${role === 'user' ? 'user' : 'ai'}">
+      ${role === 'ai' ? '<div class="typing"><span></span><span></span><span></span></div>' : marked.parse(content)}
+    </div>`;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+
+async function sendMessage() {
+  const message = input.value.trim();
+  if (!message) return;
+  
+  addMessage(message, 'user');
+  input.value = '';
+  
+  const aiBubble = addMessage('', 'ai');
+  const contentDiv = aiBubble.querySelector('.bubble');
+
+  let fullResponse = '';
+  
+  try {
+    const response = await fetch(
+      // Change this line to switch providers
+      // xAI Grok API:
+      "https://api.x.ai/v1/chat/completions",
+      // OpenAI example: "https://api.openai.com/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${XAI_API_KEY}`
+        },
+        body: JSON.stringify({
+          model: "grok-beta",           // for xAI
+          // model: "gpt-4o",           // for OpenAI
+          messages: [{ role: "user", content: message }],
+          stream: true
+        })
+      }
+    );
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      
+      const chunk = decoder.decode(value);
+      const lines = chunk.split('\n');
+      for (const line of lines) {
+        if (line.startsWith('data: ') && !line.endsWith('[DONE]')) {
+          try {
+            const json = JSON.parse(line.slice(6));
+            const delta = json.choices[0]?.delta?.content || '';
+            fullResponse += delta;
+            contentDiv.innerHTML = marked.parse(fullResponse) +
+              (fullResponse.endsWith('\n\n') ? '<br><br>' : '');
+            renderMath();
+            chat.scrollTop = chat.scrollHeight;
+          } catch(e) {}
+        }
+      }
+    }
+  } catch (err) {
+    contentDiv.innerHTML = `Error: ${err.message}`;
+  }
+}
+
+function renderMath() {
+  document.querySelectorAll('.bubble.ai').forEach(bubble => {
+    renderMathInElement(bubble, { delimiters: [
+      {left: "$$", right: "$$", display: true},
+      {left: "$", right: "$", display: false},
+      {left: "\\(", right: "\\)", display: false},
+      {left: "\\[", right: "\\]", display: true}
+    ]});
+  });
+}
+
+send.addEventListener('click', sendMessage);
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+// Welcome message
+addMessage(`Hello! I'm **Solyn**, a helpful and maximally truthful AI built by xAI — not based on models from any other companies.  
+I have real-time knowledge and can help with almost anything. What would you like to talk about? 🚀`, 'ai');
+</script>
+</body>
+</html>
